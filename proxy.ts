@@ -44,9 +44,10 @@ function maintenanceGate(request: NextRequest) {
 // Redirects from the seo_redirects table (edited in the admin from step 8). Rules change rarely, so they're kept in
 // memory for a minute instead of looking them up on every request. They come from /api/internal/redirects, not the
 // database, because some hosts run this proxy at the edge, where Postgres can't be reached. A lookup problem must
-// never take the store down, so it gives up after a few seconds and the request goes through.
+// never take the store down, so it gives up after a few seconds and the request goes through. The route is cached
+// at the CDN for a minute, so a lookup is normally answered from the nearest cache.
 const TTL_MS = 60 * 1000;
-const LOOKUP_TIMEOUT_MS = 3000;
+const LOOKUP_TIMEOUT_MS = 5000;
 const RULES_PATH = "/api/internal/redirects";
 let cache: { rules: RedirectRule[]; expires: number } | null = null;
 
@@ -56,7 +57,6 @@ function internal(request: NextRequest, init: RequestInit = {}) {
   return fetch(new URL(RULES_PATH, request.nextUrl.origin), {
     ...init,
     headers: { ...init.headers, [PROXY_KEY_HEADER]: key },
-    cache: "no-store",
     signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
   });
 }
