@@ -5,3 +5,5 @@
 
 [build.environment]
   NODE_VERSION = "22"
+  # These env values are public (shown on the site or in .env.example), so the secrets scan must not fail the build on them.
+  SECRETS_SCAN_OMIT_KEYS = "SMTP_FROM_EMAIL,SMTP_FROM_NAME,RAZORPAY_MODE,SMTP_USERNAME,ADMIN_EMAIL,SMTP_HOST,SMTP_PORT,MAINTENANCE_MODE"
