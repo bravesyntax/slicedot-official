@@ -8,7 +8,17 @@ export async function GET(_request: Request, { params }: { params: Promise<{ kin
   if ((kind !== "products" && kind !== "categories") || !isUploadName(kind as ImageKind, name) || uploadMode() !== "netlify") {
     return new Response("Not found.", { status: 404 });
   }
-  const entry = await imageStore().getWithMetadata(`${kind}/${name}`, { type: "arrayBuffer" });
+  const t0 = Date.now();
+  console.log("[uploads] read start", `${kind}/${name}`, "ctx", !!process.env.NETLIFY_BLOBS_CONTEXT, typeof (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext);
+  const entry = await Promise.race([
+    imageStore().getWithMetadata(`${kind}/${name}`, { type: "arrayBuffer" }),
+    new Promise<"timeout">((r) => setTimeout(() => r("timeout"), 8000)),
+  ]).catch((err: unknown) => {
+    console.error("[uploads] read failed", err);
+    return "error" as const;
+  });
+  console.log("[uploads] read done", typeof entry === "string" ? entry : entry ? "found" : "missing", Date.now() - t0, "ms");
+  if (entry === "timeout" || entry === "error") return new Response(`Image store ${entry}.`, { status: 503 });
   if (!entry) return new Response("Not found.", { status: 404, headers: { "Cache-Control": "public, max-age=60" } });
   const contentType = typeof entry.metadata.contentType === "string" ? entry.metadata.contentType : "application/octet-stream";
   return new Response(entry.data, {
