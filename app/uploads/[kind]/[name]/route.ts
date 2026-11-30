@@ -9,10 +9,14 @@ export async function GET(_request: Request, { params }: { params: Promise<{ kin
   if ((kind !== "products" && kind !== "categories") || !isUploadName(kind as ImageKind, name) || uploadMode() !== "netlify") {
     return new Response("Not found.", { status: 404 });
   }
-  const entry = await imageStore().getWithMetadata(`${kind}/${name}`, { type: "arrayBuffer" });
-  if (!entry) return new Response("Not found.", { status: 404, headers: { "Cache-Control": "no-store" } });
-  const contentType = typeof entry.metadata.contentType === "string" ? entry.metadata.contentType : "application/octet-stream";
-  return new Response(entry.data, {
+  // Metadata first: it answers at once for a missing key, while a full read of a missing key hangs on Netlify.
+  const store = imageStore();
+  const key = `${kind}/${name}`;
+  const meta = await store.getMetadata(key);
+  const data = meta ? await store.get(key, { type: "arrayBuffer" }) : null;
+  if (!meta || !data) return new Response("Not found.", { status: 404, headers: { "Cache-Control": "no-store" } });
+  const contentType = typeof meta.metadata.contentType === "string" ? meta.metadata.contentType : "application/octet-stream";
+  return new Response(data, {
     headers: {
       "Content-Type": contentType,
       "Cache-Control": "public, max-age=31536000, immutable",
