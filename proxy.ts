@@ -1,12 +1,12 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
-import postgres from "postgres";
+import { PROXY_KEY_HEADER, proxyKey } from "@/lib/proxy-key";
 import { matchRedirect, type RedirectRule } from "@/lib/redirects";
 
 // Maintenance mode. A production deploy shows the maintenance page unless MAINTENANCE_MODE is "off", so a missing
 // setting can never open the store by accident. The owner gets in once with /?preview=<MAINTENANCE_BYPASS_TOKEN>.
 const PREVIEW_COOKIE = "sd_preview";
-const ALWAYS_OPEN = /^\/(maintenance|robots\.txt|google[0-9a-f]+\.html)$/;
+const ALWAYS_OPEN = /^\/(maintenance|robots\.txt|google[0-9a-f]+\.html|api\/internal\/redirects)$/;
 
 const maintenanceOn = () => process.env.NODE_ENV === "production" && process.env.MAINTENANCE_MODE !== "off";
 
@@ -42,22 +42,38 @@ function maintenanceGate(request: NextRequest) {
 }
 
 // Redirects from the seo_redirects table (edited in the admin from step 8). Rules change rarely, so they're kept in
-// memory for a minute instead of querying on every request. A database problem must never take the store down.
+// memory for a minute instead of looking them up on every request. They come from /api/internal/redirects, not the
+// database, because some hosts run this proxy at the edge, where Postgres can't be reached. A lookup problem must
+// never take the store down, so it gives up after a few seconds and the request goes through.
 const TTL_MS = 60 * 1000;
+const LOOKUP_TIMEOUT_MS = 3000;
+const RULES_PATH = "/api/internal/redirects";
 let cache: { rules: RedirectRule[]; expires: number } | null = null;
-let client: ReturnType<typeof postgres> | null = null;
 
-const db = () => (client ??= postgres(process.env.DATABASE_URL!, { prepare: false, max: 1, idle_timeout: 20 }));
+function internal(request: NextRequest, init: RequestInit = {}) {
+  const key = proxyKey();
+  if (!key) return null;
+  return fetch(new URL(RULES_PATH, request.nextUrl.origin), {
+    ...init,
+    headers: { ...init.headers, [PROXY_KEY_HEADER]: key },
+    cache: "no-store",
+    signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+  });
+}
 
-async function loadRules(): Promise<RedirectRule[]> {
+async function loadRules(request: NextRequest): Promise<RedirectRule[]> {
   if (cache && cache.expires > Date.now()) return cache.rules;
   try {
-    const rules = (await db()`SELECT id, old_url, new_url, redirect_type FROM seo_redirects WHERE status = 'active'`) as unknown as RedirectRule[];
+    const res = await internal(request);
+    if (!res?.ok) throw new Error(`status ${res?.status ?? "no SESSION_SECRET"}`);
+    const rules = (await res.json()) as RedirectRule[];
     cache = { rules, expires: Date.now() + TTL_MS };
     return rules;
   } catch (err) {
     console.error("[proxy] redirect lookup failed", err);
-    return cache?.rules ?? [];
+    // Keep serving the last good rules, and don't retry on every request while the lookup is failing.
+    cache = { rules: cache?.rules ?? [], expires: Date.now() + TTL_MS };
+    return cache.rules;
   }
 }
 
@@ -68,10 +84,10 @@ export async function proxy(request: NextRequest, event: NextFetchEvent) {
   }
   if (/^\/(api|admin)(\/|$)/.test(request.nextUrl.pathname)) return NextResponse.next();
 
-  const hit = matchRedirect(await loadRules(), request.nextUrl.pathname);
+  const hit = matchRedirect(await loadRules(request), request.nextUrl.pathname);
   if (!hit) return NextResponse.next();
   event.waitUntil(
-    Promise.resolve(db()`UPDATE seo_redirects SET hits = COALESCE(hits, 0) + 1, last_hit_at = LOCALTIMESTAMP WHERE id = ${hit.rule.id}`)
+    Promise.resolve(internal(request, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: hit.rule.id }) }))
       .then(() => undefined)
       .catch((err) => console.error("[proxy] redirect hit", err)),
   );
