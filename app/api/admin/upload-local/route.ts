@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { getAdmin } from "@/lib/admin/auth";
-import { MAX_IMAGE_BYTES, saveLocalImage, sniffImage, uploadMode, type ImageKind } from "@/lib/admin/images";
+import { MAX_IMAGE_BYTES, saveLocalImage, saveNetlifyImage, sniffImage, uploadMode, type ImageKind } from "@/lib/admin/images";
 
-// Saves an image to public/uploads/<kind>/ when Vercel Blob isn't configured (admin only, local work).
+// Saves an image the admin uploads: to Netlify Blobs on the live site, or to public/uploads/<kind>/ for local work.
+// (With Vercel Blob the browser uploads straight to Vercel through /api/admin/upload instead.)
 // The file type is checked from its bytes, and the server picks the filename.
 export async function POST(request: Request) {
-  if (uploadMode() !== "local") return NextResponse.json({ error: "Local uploads are not available here." }, { status: 503 });
+  const mode = uploadMode();
+  if (mode !== "local" && mode !== "netlify") return NextResponse.json({ error: "Uploads through the server are not available here." }, { status: 503 });
   if (!(await getAdmin())) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
 
   const fd = await request.formData().catch(() => null);
@@ -20,7 +22,7 @@ export async function POST(request: Request) {
   if (!ext) return NextResponse.json({ error: "Only JPG, PNG, WebP or GIF images." }, { status: 415 });
 
   try {
-    return NextResponse.json({ name: await saveLocalImage(kind, buf, ext) });
+    return NextResponse.json({ name: mode === "netlify" ? await saveNetlifyImage(kind, buf, ext) : await saveLocalImage(kind, buf, ext) });
   } catch (err) {
     console.error("[upload-local]", err);
     return NextResponse.json({ error: "Couldn't save the image on the server." }, { status: 500 });
