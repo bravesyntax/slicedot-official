@@ -48,8 +48,9 @@ const newName = (kind: ImageKind, ext: string) => `${PREFIX[kind]}_${Math.floor(
 /** Filenames this admin writes; anything else (PHP-era files, odd input) is never read from or deleted in a store. */
 export const isUploadName = (kind: ImageKind, name: string) => LOCAL_NAME_RE.test(name) && name.startsWith(`${PREFIX[kind]}_`);
 
-// Strong consistency, so a product saved right after its upload finds the image, and a new image shows at once.
-export const imageStore = () => getStore({ name: "images", consistency: "strong" });
+// Default (eventual) consistency: strong-consistency reads hang inside the Next.js server function on Netlify.
+// Nothing depends on reading a blob right after writing it (see isOwnUpload), and a missing image isn't cached.
+export const imageStore = () => getStore("images");
 
 /** Saves an uploaded image to Netlify Blobs and returns the filename the database stores. */
 export async function saveNetlifyImage(kind: ImageKind, buf: Buffer, ext: string) {
@@ -72,7 +73,8 @@ export async function isOwnUpload(kind: ImageKind, value: string, existing: (str
   if (existing.includes(value)) return true;
   if (isBlobUrl(value)) return new URL(value).pathname.startsWith(`/${kind}/`);
   if (!isUploadName(kind, value)) return false;
-  if (uploadMode() === "netlify") return (await imageStore().getMetadata(`${kind}/${value}`)) !== null;
+  // The server picked this name when it stored the upload; an eventual read could miss a blob written a moment ago.
+  if (uploadMode() === "netlify") return true;
   return access(path.join(UPLOAD_DIR, kind, value)).then(() => true, () => false);
 }
 
