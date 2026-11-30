@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
 import { PROXY_KEY_HEADER, proxyKey } from "@/lib/proxy-key";
+import { SITE_URL } from "@/lib/config";
 import { matchRedirect, type RedirectRule } from "@/lib/redirects";
 
 // Maintenance mode. A production deploy shows the maintenance page unless MAINTENANCE_MODE is "off", so a missing
@@ -51,10 +52,15 @@ const LOOKUP_TIMEOUT_MS = 5000;
 const RULES_PATH = "/api/internal/redirects";
 let cache: { rules: RedirectRule[]; expires: number } | null = null;
 
+// Locally the request's own origin works. On a host behind a proxy (Hostinger's LiteSpeed) the origin the app sees
+// can't be fetched, so it goes through the public site URL; on Netlify that is the same site.
+const isLocalHost = (host: string) => /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(host) || host.toLowerCase().endsWith(".localhost");
+
 function internal(request: NextRequest, init: RequestInit = {}) {
   const key = proxyKey();
   if (!key) return null;
-  return fetch(new URL(RULES_PATH, request.nextUrl.origin), {
+  const origin = isLocalHost(request.nextUrl.hostname) ? request.nextUrl.origin : SITE_URL;
+  return fetch(new URL(RULES_PATH, origin), {
     ...init,
     headers: { ...init.headers, [PROXY_KEY_HEADER]: key },
     signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),

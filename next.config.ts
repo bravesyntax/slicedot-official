@@ -10,6 +10,11 @@ const CSP = ["object-src 'none'", "base-uri 'self'", "frame-ancestors 'self'", "
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  experimental: {
+    // Build workers. Next defaults to (CPU count - 1): Hostinger's builder reports 64 CPUs but caps threads per
+    // account, so the extra workers crash with "OS can't spawn worker thread". BUILD_CPUS overrides it.
+    cpus: Number(process.env.BUILD_CPUS) || 2,
+  },
   // Images uploaded through the admin will live in Vercel Blob (public store).
   images: { remotePatterns: [{ protocol: "https", hostname: "*.public.blob.vercel-storage.com" }] },
   async redirects() {
