@@ -10,6 +10,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ kin
   }
   const t0 = Date.now();
   console.log("[uploads] read start", `${kind}/${name}`, "ctx", !!process.env.NETLIFY_BLOBS_CONTEXT, typeof (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext);
+  const { getStore } = await import("@netlify/blobs");
+  const ev = await Promise.race([
+    getStore("images").getMetadata(`${kind}/${name}`).then((m) => (m ? "found" : "missing")),
+    new Promise<string>((r) => setTimeout(() => r("timeout"), 5000)),
+  ]).catch((e: unknown) => `error ${e instanceof Error ? e.message : e}`);
+  console.log("[uploads] eventual metadata:", ev, Date.now() - t0, "ms");
   const entry = await Promise.race([
     imageStore().getWithMetadata(`${kind}/${name}`, { type: "arrayBuffer" }),
     new Promise<"timeout">((r) => setTimeout(() => r("timeout"), 8000)),
