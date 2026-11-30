@@ -1,0 +1,7 @@
+# Netlify builds this with its Next.js runtime (detected automatically). The daily cron lives in netlify/functions/.
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
