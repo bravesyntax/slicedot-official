@@ -2,20 +2,24 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { access, mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { getStore } from "@netlify/blobs";
 import { del } from "@vercel/blob";
 
-// Images uploaded in the admin go to one of two places:
-//   blob  – Vercel Blob (when BLOB_READ_WRITE_TOKEN is set; required on Vercel and Netlify, whose disks don't keep files)
-//   local – public/uploads/<kind>/ on this machine, for local work
-// The database stores a Blob URL or a bare filename; lib/routes.ts turns either into a URL.
+// Images uploaded in the admin go to one of three places:
+//   netlify – Netlify Blobs, store "images", key <kind>/<name> (when IMAGE_STORAGE=netlify; the live site)
+//   blob    – Vercel Blob (when BLOB_READ_WRITE_TOKEN is set; for hosting on Vercel)
+//   local   – public/uploads/<kind>/ on this machine, for local work
+// The database stores a Vercel Blob URL or a bare filename. lib/routes.ts turns a filename into /uploads/<kind>/<name>,
+// which is a static file for local and PHP-era images, and app/uploads/[kind]/[name] for Netlify Blobs.
 
 export type ImageKind = "products" | "categories";
-export type UploadMode = "blob" | "local" | null;
+export type UploadMode = "blob" | "local" | "netlify" | null;
 
 /** Serverless hosts (Vercel, Netlify on AWS Lambda) don't keep files written at runtime, so local uploads are off there. */
 const serverless = () => !!(process.env.VERCEL || process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
 
 export function uploadMode(): UploadMode {
+  if (process.env.IMAGE_STORAGE === "netlify") return "netlify";
   if (process.env.BLOB_READ_WRITE_TOKEN) return "blob";
   return serverless() ? null : "local";
 }
@@ -38,8 +42,26 @@ export function sniffImage(buf: Buffer): "jpg" | "png" | "webp" | "gif" | null {
   return null;
 }
 
+const CONTENT_TYPE: Record<string, string> = { jpg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif" };
+const newName = (kind: ImageKind, ext: string) => `${PREFIX[kind]}_${Math.floor(Date.now() / 1000)}_${randomBytes(6).toString("hex")}.${ext}`;
+
+/** Filenames this admin writes; anything else (PHP-era files, odd input) is never read from or deleted in a store. */
+export const isUploadName = (kind: ImageKind, name: string) => LOCAL_NAME_RE.test(name) && name.startsWith(`${PREFIX[kind]}_`);
+
+// Default (eventual) consistency: strong-consistency reads hang inside the Next.js server function on Netlify.
+// Nothing depends on reading a blob right after writing it (see isOwnUpload), and a missing image isn't cached.
+export const imageStore = () => getStore("images");
+
+/** Saves an uploaded image to Netlify Blobs and returns the filename the database stores. */
+export async function saveNetlifyImage(kind: ImageKind, buf: Buffer, ext: string) {
+  const name = newName(kind, ext);
+  const type = CONTENT_TYPE[ext];
+  await imageStore().set(`${kind}/${name}`, new Blob([new Uint8Array(buf)], { type }), { metadata: { contentType: type } });
+  return name;
+}
+
 export async function saveLocalImage(kind: ImageKind, buf: Buffer, ext: string) {
-  const name = `${PREFIX[kind]}_${Math.floor(Date.now() / 1000)}_${randomBytes(6).toString("hex")}.${ext}`;
+  const name = newName(kind, ext);
   const dir = path.join(UPLOAD_DIR, kind);
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, name), buf, { flag: "wx" });
@@ -50,7 +72,9 @@ export async function saveLocalImage(kind: ImageKind, buf: Buffer, ext: string) 
 export async function isOwnUpload(kind: ImageKind, value: string, existing: (string | null)[] = []) {
   if (existing.includes(value)) return true;
   if (isBlobUrl(value)) return new URL(value).pathname.startsWith(`/${kind}/`);
-  if (!LOCAL_NAME_RE.test(value) || !value.startsWith(`${PREFIX[kind]}_`)) return false;
+  if (!isUploadName(kind, value)) return false;
+  // The server picked this name when it stored the upload; an eventual read could miss a blob written a moment ago.
+  if (uploadMode() === "netlify") return true;
   return access(path.join(UPLOAD_DIR, kind, value)).then(() => true, () => false);
 }
 
@@ -60,6 +84,8 @@ export async function deleteImage(kind: ImageKind, value: string | null) {
   try {
     if (isBlobUrl(value)) {
       if (process.env.BLOB_READ_WRITE_TOKEN) await del(value);
+    } else if (uploadMode() === "netlify") {
+      if (isUploadName(kind, value)) await imageStore().delete(`${kind}/${value}`);
     } else if (LOCAL_NAME_RE.test(value) && !serverless()) {
       await unlink(path.join(UPLOAD_DIR, kind, value));
     }
