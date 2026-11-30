@@ -24,7 +24,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ kin
     return "error" as const;
   });
   console.log("[uploads] read done", typeof entry === "string" ? entry : entry ? "found" : "missing", Date.now() - t0, "ms");
-  if (entry === "timeout" || entry === "error") return new Response(`Image store ${entry}.`, { status: 503 });
+  if (entry === "timeout" || entry === "error") return new Response(`Image store ${entry}. eventual=${ev}`, { status: 503 });
   if (!entry) return new Response("Not found.", { status: 404, headers: { "Cache-Control": "public, max-age=60" } });
   const contentType = typeof entry.metadata.contentType === "string" ? entry.metadata.contentType : "application/octet-stream";
   return new Response(entry.data, {
