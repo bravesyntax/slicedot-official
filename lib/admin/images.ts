@@ -5,16 +5,19 @@ import path from "node:path";
 import { del } from "@vercel/blob";
 
 // Images uploaded in the admin go to one of two places:
-//   blob  – Vercel Blob (when BLOB_READ_WRITE_TOKEN is set; required on Vercel, whose disk is read-only)
+//   blob  – Vercel Blob (when BLOB_READ_WRITE_TOKEN is set; required on Vercel and Netlify, whose disks don't keep files)
 //   local – public/uploads/<kind>/ on this machine, for local work
 // The database stores a Blob URL or a bare filename; lib/routes.ts turns either into a URL.
 
 export type ImageKind = "products" | "categories";
 export type UploadMode = "blob" | "local" | null;
 
+/** Serverless hosts (Vercel, Netlify on AWS Lambda) don't keep files written at runtime, so local uploads are off there. */
+const serverless = () => !!(process.env.VERCEL || process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
+
 export function uploadMode(): UploadMode {
   if (process.env.BLOB_READ_WRITE_TOKEN) return "blob";
-  return process.env.VERCEL ? null : "local";
+  return serverless() ? null : "local";
 }
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -57,7 +60,7 @@ export async function deleteImage(kind: ImageKind, value: string | null) {
   try {
     if (isBlobUrl(value)) {
       if (process.env.BLOB_READ_WRITE_TOKEN) await del(value);
-    } else if (LOCAL_NAME_RE.test(value) && !process.env.VERCEL) {
+    } else if (LOCAL_NAME_RE.test(value) && !serverless()) {
       await unlink(path.join(UPLOAD_DIR, kind, value));
     }
   } catch (err) {

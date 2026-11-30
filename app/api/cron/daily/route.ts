@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { clearAbandonedCheckouts, lowStockDigest, notifyBackInStock, remindAbandonedBags } from "@/lib/automation";
 import { sameHash } from "@/lib/auth/session";
 
-// Daily store chores, run by Vercel Cron (vercel.json). Vercel sends CRON_SECRET as a bearer token; anything else is refused.
+// Daily store chores, run by Vercel Cron (vercel.json) or the Netlify scheduled function in netlify/functions/daily-cron.mjs.
+// Both send CRON_SECRET as a bearer token; anything else is refused.
 export const maxDuration = 60;
 
 export async function GET(request: NextRequest) {
