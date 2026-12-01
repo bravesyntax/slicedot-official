@@ -8,8 +8,8 @@ import { FileDrop } from "@/components/velora/file-drop";
 import { categoryImage, productImage } from "@/lib/routes";
 import { inputCls } from "./styles";
 
-// Image field for products and categories. Each file uploads as soon as it's picked (to Netlify Blobs or the local
-// public/uploads/ through the server, or straight to Vercel Blob), and the form then submits the resulting list in one hidden JSON field. The first image is the main one.
+// Image field for products and categories. Each file uploads as soon as it's picked (through the server to its disk or
+// Netlify Blobs, or straight to Vercel Blob), and the form then submits the resulting list in one hidden JSON field. The first image is the main one.
 
 export type PickedImage = { path: string; alt: string; color: string };
 type Kind = "products" | "categories";

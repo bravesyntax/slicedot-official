@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getAdmin } from "@/lib/admin/auth";
 import { MAX_IMAGE_BYTES, saveLocalImage, saveNetlifyImage, sniffImage, uploadMode, type ImageKind } from "@/lib/admin/images";
 
-// Saves an image the admin uploads: to Netlify Blobs on the live site, or to public/uploads/<kind>/ for local work.
+// Saves an image the admin uploads: to the server's disk (see UPLOAD_DIR), or to Netlify Blobs on Netlify.
 // (With Vercel Blob the browser uploads straight to Vercel through /api/admin/upload instead.)
 // The file type is checked from its bytes, and the server picks the filename.
 export async function POST(request: Request) {
