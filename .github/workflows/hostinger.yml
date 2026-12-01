@@ -1,0 +1,60 @@
+# Deploys the site to Hostinger with Hostinger's official CLI (hostinger/api-cli): the code is uploaded and built
+# on Hostinger. Hostinger's own GitHub connection can only use one GitHub account, which is why this exists.
+#
+#   push to ci/hostinger-check  → read-only check (websites, build settings, variable names, dry run)
+#   push to main         → deploy, only while the repository variable HOSTINGER_AUTO_DEPLOY is "on"
+#   "Run workflow" button       → check or deploy
+#
+# Needs the repository secret HOSTINGER_API_TOKEN.
+name: Hostinger
+
+on:
+  push:
+    branches: [main, ci/hostinger-check]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: What to do
+        type: choice
+        options: [check, deploy]
+        default: check
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hostinger-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  hostinger:
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/hostinger-check' || vars.HOSTINGER_AUTO_DEPLOY == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HOSTINGER_DOMAIN: slicedot.in
+      CLI_VERSION: "7.3.0"
+      CLI_SHA256: 24512908d587ab10dd2d766e8b64b59a5996c780314b42b4169112a55703b887
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install the Hostinger CLI
+        run: |
+          cd "$RUNNER_TEMP"
+          file="hostinger-${CLI_VERSION}-linux-amd64.tar.gz"
+          curl -fsSL -o "$file" "https://github.com/hostinger/api-cli/releases/download/v${CLI_VERSION}/$file"
+          echo "$CLI_SHA256  $file" | sha256sum --check --strict
+          mkdir -p cli && tar -xzf "$file" -C cli
+          bin="$(find cli -type f -name hostinger | head -n 1)"
+          chmod +x "$bin"
+          echo "HOSTINGER_BIN=$PWD/$bin" >> "$GITHUB_ENV"
+
+      - name: ${{ (github.ref == 'refs/heads/ci/hostinger-check' || inputs.mode == 'check') && 'Check' || 'Deploy' }}
+        env:
+          HOSTINGER_API_TOKEN: ${{ secrets.HOSTINGER_API_TOKEN }}
+          HOSTINGER_NONINTERACTIVE: "1"
+          DEPLOY_MESSAGE: ${{ github.event.head_commit.message }}
+          MODE: ${{ (github.ref == 'refs/heads/ci/hostinger-check' || inputs.mode == 'check') && 'check' || 'deploy' }}
+        run: node .github/hostinger.mjs "$MODE"
